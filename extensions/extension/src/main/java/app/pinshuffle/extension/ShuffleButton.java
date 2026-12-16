@@ -160,8 +160,8 @@ final class ShuffleButton implements Application.ActivityLifecycleCallbacks {
                     Board.count(activity);
                     int total = Shuffle.LOADED.size();
                     // Now that everything is loaded, mix it all together rather than page by page.
-                    if (Shuffle.shuffled()) Board.reorder(activity);
                     toast(message + " " + total + " pins.");
+                    if (Shuffle.shuffled()) apply("Shuffled");
                 });
                 if (loader == null) {
                     toast("Nothing to scroll here.");
@@ -199,8 +199,14 @@ final class ShuffleButton implements Application.ActivityLifecycleCallbacks {
 
         private void apply(String done) {
             int pins = Board.reorder(activity);
-            toast(pins > 0 ? done + " " + pins + " pins"
-                    : "Couldn't rearrange the pins. Please tap Report and send it to Claude.");
+            if (pins == 0) {
+                toast("Couldn't find the pins. Please tap Report and send it to Claude.");
+                return;
+            }
+            BoardLoader.sweep(activity.getWindow().getDecorView(), () -> {
+                Board.checkKept();
+                toast(done + " " + pins + " pins");
+            });
         }
 
         private void toast(String text) {

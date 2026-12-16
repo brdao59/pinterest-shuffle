@@ -37,6 +37,8 @@ final class Board {
     private static final class Found {
         final List<Object> lists = new ArrayList<>();
         final List<Observable<?>> watched = new ArrayList<>();
+        /** The list views' adapters, which hand out the pins to draw. */
+        final List<Object> adapters = new ArrayList<>();
         /** How pins were reached, with how many times. Only used by the report. */
         final Map<String, Integer> paths = new LinkedHashMap<>();
     }
@@ -121,16 +123,75 @@ final class Board {
                 }
             }
             int redrawn = 0;
+            int told = 0;
             if (changed > 0) {
+                for (Object adapter : found.adapters) told += notifyAdapter(adapter);
                 for (Observable<?> watched : found.watched) redrawn += redraw(watched);
             }
+            lastLists = found.lists;
             lastResult = "lists=" + found.lists.size() + " changed=" + changed + " pins=" + pins.size()
-                    + " redrawn=" + redrawn;
-            return redrawn > 0 ? pins.size() : 0;
+                    + " adapters=" + found.adapters.size() + " told=" + told + " redrawn=" + redrawn;
+            return changed > 0 ? pins.size() : 0;
         } catch (Throwable t) {
             lastResult = "failed: " + t;
             return 0;
         }
+    }
+
+    private static List<Object> lastLists = new ArrayList<>();
+
+    /** Notes for the report whether Pinterest left the new order in place. */
+    static void checkKept() {
+        int kept = 0;
+        for (Object holder : lastLists) {
+            try {
+                List<Object> list = asList(holder);
+                List<Object> expected = new ArrayList<>(list);
+                Shuffle.arrange(expected);
+                boolean same = true;
+                for (int i = 0; i < list.size(); i++) same &= list.get(i) == expected.get(i);
+                if (same) kept++;
+            } catch (Throwable ignored) {
+                // Counts as not kept.
+            }
+        }
+        lastResult += " kept=" + kept + "/" + lastLists.size();
+    }
+
+    /** The class at the bottom of an adapter's family is the one holding its list of watchers. */
+    private static Class<?> adapterBase(Object value) {
+        Class<?> base = value.getClass();
+        while (base.getSuperclass() != null && base.getSuperclass() != Object.class) base = base.getSuperclass();
+        if (base == value.getClass() || base.getName().startsWith("java.") || base.getName().startsWith("android.")) {
+            return null;
+        }
+        for (Field field : base.getDeclaredFields()) {
+            if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
+            try {
+                field.setAccessible(true);
+                if (field.get(value) instanceof Observable) return base;
+            } catch (Throwable ignored) {
+                // Not readable.
+            }
+        }
+        return null;
+    }
+
+    /** Calls the adapter's own "my data changed" method: the one in its base that takes nothing. */
+    private static int notifyAdapter(Object adapter) {
+        int told = 0;
+        for (Method method : adapterBase(adapter).getDeclaredMethods()) {
+            if (Modifier.isStatic(method.getModifiers()) || Modifier.isAbstract(method.getModifiers())
+                    || method.getParameterTypes().length != 0 || method.getReturnType() != void.class) continue;
+            try {
+                method.setAccessible(true);
+                method.invoke(adapter);
+                told++;
+            } catch (Throwable ignored) {
+                // Try the others.
+            }
+        }
+        return told;
     }
 
     @SuppressWarnings("unchecked")
@@ -204,6 +265,7 @@ final class Board {
             visited++;
             try {
                 if (value instanceof Observable) found.watched.add((Observable<?>) value);
+                if (adapterBase(value) != null) found.adapters.add(value);
                 if (Shuffle.pinId(value) != null) {
                     found.paths.merge(node.path(), 1, Integer::sum);
                     continue;

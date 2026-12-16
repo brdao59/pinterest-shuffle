@@ -32,7 +32,7 @@ final class BoardLoader implements Runnable {
     }
 
     static BoardLoader start(View root, Done done) {
-        View list = largestScrollable(root, null);
+        View list = list(root);
         if (list == null) return null;
         BoardLoader loader = new BoardLoader(list, done);
         list.post(loader);
@@ -74,16 +74,63 @@ final class BoardLoader implements Runnable {
         list.postDelayed(this, STEP);
     }
 
-    private static View largestScrollable(View view, View best) {
+    /** The list of pins: a RecyclerView if there is one, since other views can't be scrolled this way. */
+    private static View list(View root) {
+        View list = largestScrollable(root, null, true);
+        return list != null ? list : largestScrollable(root, null, false);
+    }
+
+    private static boolean isRecycler(View view) {
+        for (Class<?> at = view.getClass(); at != null; at = at.getSuperclass()) {
+            if (at.getName().equals("androidx.recyclerview.widget.RecyclerView")) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Goes to the top, a few screens down and back. Cells that leave the screen are filled in afresh
+     * when they return, so this shows a new order even if the list ignored being told about it.
+     */
+    static void sweep(View root, Runnable done) {
+        View list = list(root);
+        if (list == null) {
+            done.run();
+            return;
+        }
+        list.post(new Runnable() {
+            private int phase;
+            private int steps;
+
+            @Override
+            public void run() {
+                int direction = phase == 1 ? 1 : -1;
+                boolean more = list.canScrollVertically(direction) && steps < (phase == 1 ? 5 : 300);
+                if (more && list.isAttachedToWindow()) {
+                    list.scrollBy(0, direction * list.getHeight());
+                    steps++;
+                } else if (phase < 2 && list.isAttachedToWindow()) {
+                    phase++;
+                    steps = 0;
+                } else {
+                    done.run();
+                    return;
+                }
+                list.postDelayed(this, 30);
+            }
+        });
+    }
+
+    private static View largestScrollable(View view, View best, boolean recyclersOnly) {
         if (view.getVisibility() != View.VISIBLE) return best;
-        if ((view.canScrollVertically(1) || view.canScrollVertically(-1))
+        if ((!recyclersOnly || isRecycler(view))
+                && (view.canScrollVertically(1) || view.canScrollVertically(-1))
                 && (best == null || area(view) >= area(best))) {
             best = view;
         }
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) {
-                best = largestScrollable(group.getChildAt(i), best);
+                best = largestScrollable(group.getChildAt(i), best, recyclersOnly);
             }
         }
         return best;
