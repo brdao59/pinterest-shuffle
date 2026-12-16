@@ -16,6 +16,8 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -35,6 +37,61 @@ final class Board {
     private static final class Found {
         final List<Object> lists = new ArrayList<>();
         final List<Observable<?>> watched = new ArrayList<>();
+        /** How pins were reached, with how many times. Only used by the report. */
+        final Map<String, Integer> paths = new LinkedHashMap<>();
+    }
+
+    private static final class Node {
+        final Object value;
+        final Node parent;
+        final String step;
+        final int depth;
+
+        Node(Object value, Node parent, String step) {
+            this.value = value;
+            this.parent = parent;
+            this.step = step;
+            this.depth = parent == null ? 0 : parent.depth + 1;
+        }
+
+        String path() {
+            return parent == null ? value.getClass().getName() : parent.path() + step;
+        }
+    }
+
+    /** Where the pins are and who watches them, as class and field names only. */
+    static void describe(Activity activity, StringBuilder out) {
+        Found found = find(activity);
+        out.append("PIN PATHS\n");
+        int shown = 0;
+        for (Map.Entry<String, Integer> path : found.paths.entrySet()) {
+            out.append(path.getValue()).append("x ").append(path.getKey()).append('\n');
+            if (++shown == 30) break;
+        }
+        out.append("WATCHERS\n");
+        Set<String> watchers = new LinkedHashSet<>();
+        for (Observable<?> watched : found.watched) {
+            try {
+                Field field = Observable.class.getDeclaredField("mObservers");
+                field.setAccessible(true);
+                for (Object observer : (Collection<?>) field.get(watched)) {
+                    StringBuilder line = new StringBuilder(watched.getClass().getName())
+                            .append(" -> ").append(observer.getClass().getName())
+                            .append(belongsToView(observer.getClass()) ? " (view)" : "");
+                    for (Method method : observer.getClass().getDeclaredMethods()) {
+                        if (method.getParameterTypes().length == 0) line.append(' ').append(method.getName());
+                    }
+                    watchers.add(line.toString());
+                }
+            } catch (Throwable t) {
+                watchers.add("failed: " + t);
+            }
+        }
+        shown = 0;
+        for (String line : watchers) {
+            out.append(line).append('\n');
+            if (++shown == 20) break;
+        }
     }
 
     /** Adds the pins loaded right now to Shuffle.LOADED. */
@@ -125,9 +182,9 @@ final class Board {
         return false;
     }
 
-    private static void views(View view, ArrayDeque<Object[]> queue) {
+    private static void views(View view, ArrayDeque<Node> queue) {
         if (view.getVisibility() != View.VISIBLE) return;
-        queue.add(new Object[] {view, 0});
+        queue.add(new Node(view, null, ""));
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) views(group.getChildAt(i), queue);
@@ -136,29 +193,36 @@ final class Board {
 
     private static Found find(Activity activity) {
         Found found = new Found();
-        ArrayDeque<Object[]> queue = new ArrayDeque<>();
+        ArrayDeque<Node> queue = new ArrayDeque<>();
         views(activity.getWindow().getDecorView(), queue);
         Map<Object, Boolean> seen = new IdentityHashMap<>();
         int visited = 0;
         while (!queue.isEmpty() && visited < MOST_OBJECTS) {
-            Object[] next = queue.remove();
-            Object value = next[0];
-            int depth = (Integer) next[1] + 1;
+            Node node = queue.remove();
+            Object value = node.value;
             if (seen.put(value, true) != null) continue;
             visited++;
             try {
                 if (value instanceof Observable) found.watched.add((Observable<?>) value);
+                if (Shuffle.pinId(value) != null) {
+                    found.paths.merge(node.path(), 1, Integer::sum);
+                    continue;
+                }
                 Collection<?> children = null;
                 if (value instanceof Collection) children = (Collection<?>) value;
                 else if (value instanceof Map) children = ((Map<?, ?>) value).values();
                 else if (value instanceof Object[]) children = Arrays.asList((Object[]) value);
                 if (children != null) {
-                    boolean pins = false;
+                    int pins = 0;
                     for (Object child : children) {
-                        if (Shuffle.pinId(child) != null) pins = true;
-                        else add(queue, child, depth);
+                        if (Shuffle.pinId(child) != null) pins++;
+                        else add(queue, child, node, "[]");
                     }
-                    if (pins && (value instanceof List || value instanceof Object[])) found.lists.add(value);
+                    if (pins > 0) {
+                        found.paths.merge(node.path() + " = " + value.getClass().getName() + " size "
+                                + children.size() + " pins " + pins, 1, Integer::sum);
+                        if (value instanceof List || value instanceof Object[]) found.lists.add(value);
+                    }
                     // Observable keeps its observers in a list; those are handled by redraw().
                     continue;
                 }
@@ -167,7 +231,7 @@ final class Board {
                     for (Field field : at.getDeclaredFields()) {
                         if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
                         field.setAccessible(true);
-                        add(queue, field.get(value), depth);
+                        add(queue, field.get(value), node, ">" + at.getName() + "#" + field.getName());
                     }
                 }
             } catch (Throwable ignored) {
@@ -177,10 +241,10 @@ final class Board {
         return found;
     }
 
-    private static void add(ArrayDeque<Object[]> queue, Object value, int depth) {
-        if (value == null || depth > DEEPEST || value instanceof View || value instanceof Context
+    private static void add(ArrayDeque<Node> queue, Object value, Node parent, String step) {
+        if (value == null || parent.depth >= DEEPEST || value instanceof View || value instanceof Context
                 || value instanceof String || value instanceof Number || value instanceof Class
                 || value instanceof Thread || value instanceof ClassLoader) return;
-        queue.add(new Object[] {value, depth});
+        queue.add(new Node(value, parent, step));
     }
 }

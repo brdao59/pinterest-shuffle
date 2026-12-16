@@ -7,15 +7,8 @@ import android.content.Context;
 import android.view.View;
 import android.view.ViewGroup;
 
-import java.lang.reflect.Array;
-import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
 import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * A temporary testing aid. It notes how pins move through the app, as class names and counts only:
@@ -56,16 +49,23 @@ final class Report {
     }
 
     static void copy(Activity activity) {
-        StringBuilder out = new StringBuilder("PIN SHUFFLE REPORT\nLISTS\n");
-        synchronized (LISTS) {
-            for (String line : LISTS) out.append(line).append('\n');
-        }
-        out.append("LAST SHUFFLE\n").append(Board.lastResult).append('\n');
-        out.append("SCROLLING VIEWS\n");
+        // Most useful first, since the end is what gets cut off if it is too long to paste.
+        StringBuilder out = new StringBuilder("PIN SHUFFLE REPORT 1.4\nLAST SHUFFLE\n");
+        out.append(Board.lastResult).append('\n');
         try {
+            Board.describe(activity, out);
+            out.append("SCROLLING VIEWS\n");
             views(activity.getWindow().getDecorView(), out);
         } catch (Throwable t) {
             out.append("failed: ").append(t).append('\n');
+        }
+        out.append("NEWEST LISTS\n");
+        synchronized (LISTS) {
+            int skip = Math.max(0, LISTS.size() - 15);
+            for (String line : LISTS) {
+                if (skip > 0) skip--;
+                else out.append(line).append('\n');
+            }
         }
         String text = out.length() > 14000 ? out.substring(0, 14000) : out.toString();
         ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
@@ -82,79 +82,10 @@ final class Report {
             }
             out.append(" children=").append(view instanceof ViewGroup ? ((ViewGroup) view).getChildCount() : 0)
                     .append('\n');
-            pinLists(view, out);
         }
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) views(group.getChildAt(i), out);
         }
-    }
-
-    private static final class Node {
-        final Object value;
-        final String path;
-        final int depth;
-
-        Node(Object value, String path, int depth) {
-            this.value = value;
-            this.path = path;
-            this.depth = depth;
-        }
-    }
-
-    /** Looks through what the view holds for the lists that contain its pins. */
-    private static void pinLists(View view, StringBuilder out) {
-        Map<Object, Boolean> seen = new IdentityHashMap<>();
-        ArrayDeque<Node> queue = new ArrayDeque<>();
-        queue.add(new Node(view, "view", 0));
-        int visited = 0;
-        int found = 0;
-        while (!queue.isEmpty() && visited < 4000 && found < 15) {
-            Node node = queue.remove();
-            if (seen.put(node.value, true) != null) continue;
-            visited++;
-            try {
-                List<Object> children = null;
-                if (node.value instanceof Collection) {
-                    children = new ArrayList<>((Collection<?>) node.value);
-                } else if (node.value instanceof Map) {
-                    children = new ArrayList<>(((Map<?, ?>) node.value).values());
-                } else if (node.value instanceof Object[]) {
-                    int length = Array.getLength(node.value);
-                    children = new ArrayList<>(length);
-                    for (int i = 0; i < length; i++) children.add(Array.get(node.value, i));
-                }
-                if (children != null) {
-                    int pins = 0;
-                    for (Object child : children) if (Shuffle.pinId(child) != null) pins++;
-                    if (pins > 0) {
-                        out.append("  list size=").append(children.size()).append(" pins=").append(pins)
-                                .append(" type=").append(node.value.getClass().getName())
-                                .append(" at ").append(node.path).append('\n');
-                        found++;
-                        continue;
-                    }
-                    for (Object child : children) add(queue, child, node.path + "[]", node.depth + 1);
-                    continue;
-                }
-                for (Class<?> at = node.value.getClass(); at != null && at != Object.class && at != View.class
-                        && at != ViewGroup.class; at = at.getSuperclass()) {
-                    for (Field field : at.getDeclaredFields()) {
-                        if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
-                        field.setAccessible(true);
-                        add(queue, field.get(node.value),
-                                node.path + ">" + at.getName() + "#" + field.getName(), node.depth + 1);
-                    }
-                }
-            } catch (Throwable ignored) {
-                // Some objects can't be opened; the rest still can.
-            }
-        }
-    }
-
-    private static void add(ArrayDeque<Node> queue, Object value, String path, int depth) {
-        if (value == null || depth > 7 || value instanceof View || value instanceof Context
-                || value instanceof String || value instanceof Number) return;
-        queue.add(new Node(value, path, depth));
     }
 }
