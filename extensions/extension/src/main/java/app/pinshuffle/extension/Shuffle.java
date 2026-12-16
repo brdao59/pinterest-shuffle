@@ -2,9 +2,6 @@ package app.pinshuffle.extension;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.os.Handler;
-import android.os.Looper;
-import android.widget.Toast;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Field;
@@ -18,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public final class Shuffle {
     private Shuffle() {}
@@ -29,11 +27,11 @@ public final class Shuffle {
     private static volatile long seed;
     /** Set by ShuffleButton while a board is on screen, so other screens are left alone. */
     static volatile boolean onBoard;
-    /** Ids of the pins reordered since the last tap. */
-    private static final Set<String> SHUFFLED = ConcurrentHashMap.newKeySet();
-    private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final Runnable ANNOUNCE = () -> Toast.makeText(context,
-            "Shuffled " + SHUFFLED.size() + " pins so far", Toast.LENGTH_SHORT).show();
+    /** Where each pin came in Pinterest's own order, so that order can be put back. */
+    private static final Map<String, Integer> ORIGINAL = new ConcurrentHashMap<>();
+    private static final AtomicInteger NEXT = new AtomicInteger();
+    /** Pins seen since Load all was last tapped. */
+    static final Set<String> LOADED = ConcurrentHashMap.newKeySet();
 
     private static final Map<Class<?>, Field[]> PIN_FIELDS = new ConcurrentHashMap<>();
     private static final Field[] NOT_A_PIN = new Field[0];
@@ -50,12 +48,22 @@ public final class Shuffle {
     static void newOrder() {
         long next = new SecureRandom().nextLong();
         set(next == 0 ? 1 : next);
-        SHUFFLED.clear();
     }
 
     static void normalOrder() {
         set(0);
-        MAIN.removeCallbacks(ANNOUNCE);
+    }
+
+    static boolean shuffled() {
+        return seed != 0;
+    }
+
+    /** Remembers these pins and the order Pinterest had them in. */
+    static void note(List<String> ids) {
+        for (String id : ids) {
+            ORIGINAL.computeIfAbsent(id, key -> NEXT.getAndIncrement());
+            LOADED.add(id);
+        }
     }
 
     private static void set(long value) {
@@ -63,36 +71,46 @@ public final class Shuffle {
         preferences().edit().putLong(KEY, value).apply();
     }
 
-    /**
-     * Called by the patched app with each page of items. Pins trade places among themselves;
-     * anything else stays where it was. A pin's rank comes from the seed and its id, so sorting
-     * the same list twice gives the same order.
-     */
+    /** Called by the patched app with each page of items, so new pages arrive already mixed. */
     public static List<?> filter(List<?> items) {
         try {
             Report.saw(items);
-            long current = seed;
-            if (current == 0 || !onBoard || items == null || items.size() < 2) return items;
-            List<Integer> places = new ArrayList<>();
-            List<Ranked> pins = new ArrayList<>();
+            if (!onBoard || items == null) return items;
             List<String> ids = new ArrayList<>();
-            for (int i = 0; i < items.size(); i++) {
-                Object item = items.get(i);
+            for (Object item : items) {
                 String id = pinId(item);
-                if (id == null) continue;
-                places.add(i);
-                ids.add(id);
-                pins.add(new Ranked(item, rank(current, id)));
+                if (id != null) ids.add(id);
             }
-            if (pins.size() < 2) return items;
-            Collections.sort(pins, Comparator.comparingLong(pin -> pin.rank));
+            note(ids);
+            if (seed == 0 || ids.size() < 2) return items;
             List<Object> result = new ArrayList<>(items);
-            for (int i = 0; i < places.size(); i++) result.set(places.get(i), pins.get(i).item);
-            announce(ids);
+            arrange(result);
             return result;
         } catch (Throwable t) {
             return items;
         }
+    }
+
+    /**
+     * Reorders the pins in a list, leaving anything else where it was. A pin's rank comes from the
+     * seed and its id, so every copy of a list ends up in the same order. With no seed the pins go
+     * back to Pinterest's order.
+     */
+    static void arrange(List<Object> items) throws IllegalAccessException {
+        long current = seed;
+        List<Integer> places = new ArrayList<>();
+        List<Ranked> pins = new ArrayList<>();
+        for (int i = 0; i < items.size(); i++) {
+            Object item = items.get(i);
+            String id = pinId(item);
+            if (id == null) continue;
+            places.add(i);
+            long rank = current != 0 ? rank(current, id) : ORIGINAL.getOrDefault(id, Integer.MAX_VALUE);
+            pins.add(new Ranked(item, rank));
+        }
+        if (pins.size() < 2) return;
+        Collections.sort(pins, Comparator.comparingLong(pin -> pin.rank));
+        for (int i = 0; i < places.size(); i++) items.set(places.get(i), pins.get(i).item);
     }
 
     private static final class Ranked {
@@ -111,13 +129,6 @@ public final class Shuffle {
         hash = (hash ^ (hash >>> 30)) * 0xbf58476d1ce4e5b9L;
         hash = (hash ^ (hash >>> 27)) * 0x94d049bb133111ebL;
         return hash ^ (hash >>> 31);
-    }
-
-    /** Waits for the batches to stop arriving, then says how many different pins were reordered. */
-    private static void announce(List<String> ids) {
-        if (!SHUFFLED.addAll(ids)) return;
-        MAIN.removeCallbacks(ANNOUNCE);
-        MAIN.postDelayed(ANNOUNCE, 1200);
     }
 
     /** The pin's id, or null when the item isn't a pin. */

@@ -63,6 +63,18 @@ final class ShuffleButton implements Application.ActivityLifecycleCallbacks {
         private TextView reportButton;
         private BoardLoader loader;
         private boolean queued;
+        private int ticks;
+
+        /** Updates the pin count on the button while a board is loading. */
+        private final Runnable counter = new Runnable() {
+            @Override
+            public void run() {
+                if (loader == null) return;
+                if (++ticks % 3 == 0) Board.count(activity);
+                loadButton.setText("Stop (" + Shuffle.LOADED.size() + " pins)");
+                loadButton.postDelayed(this, 1000);
+            }
+        };
 
         Watcher(Activity activity) {
             this.activity = activity;
@@ -120,11 +132,11 @@ final class ShuffleButton implements Application.ActivityLifecycleCallbacks {
             button = makeButton("Shuffle", 144);
             button.setOnClickListener(view -> {
                 Shuffle.newOrder();
-                toast("New order. Pull down to refresh the board.");
+                apply("Shuffled");
             });
             button.setOnLongClickListener(view -> {
                 Shuffle.normalOrder();
-                toast("Normal order. Pull down to refresh the board.");
+                apply("Back to normal order:");
                 return true;
             });
 
@@ -144,13 +156,21 @@ final class ShuffleButton implements Application.ActivityLifecycleCallbacks {
                     loader = null;
                     loadButton.setText("Load all");
                     loadButton.setKeepScreenOn(false);
-                    toast(message);
+                    loadButton.removeCallbacks(counter);
+                    Board.count(activity);
+                    int total = Shuffle.LOADED.size();
+                    // Now that everything is loaded, mix it all together rather than page by page.
+                    if (Shuffle.shuffled()) Board.reorder(activity);
+                    toast(message + " " + total + " pins.");
                 });
                 if (loader == null) {
                     toast("Nothing to scroll here.");
                 } else {
-                    loadButton.setText("Stop");
+                    Shuffle.LOADED.clear();
+                    Board.count(activity);
+                    ticks = 0;
                     loadButton.setKeepScreenOn(true);
+                    counter.run();
                 }
             });
         }
@@ -175,6 +195,12 @@ final class ShuffleButton implements Application.ActivityLifecycleCallbacks {
             place.setMargins(0, 0, (int) (16 * dp), (int) (bottomDp * dp));
             activity.addContentView(view, place);
             return view;
+        }
+
+        private void apply(String done) {
+            int pins = Board.reorder(activity);
+            toast(pins > 0 ? done + " " + pins + " pins"
+                    : "Couldn't rearrange the pins. Please tap Report and send it to Claude.");
         }
 
         private void toast(String text) {

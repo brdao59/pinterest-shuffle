@@ -60,6 +60,7 @@ final class Report {
         synchronized (LISTS) {
             for (String line : LISTS) out.append(line).append('\n');
         }
+        out.append("LAST SHUFFLE\n").append(Board.lastResult).append('\n');
         out.append("SCROLLING VIEWS\n");
         try {
             views(activity.getWindow().getDecorView(), out);

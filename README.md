@@ -2,9 +2,9 @@
 
 A patch for use with Morphe that adds a Shuffle button to Pinterest boards. For Pinterest 14.47.0.
 
-- Tap **Shuffle** for a new random order, then pull down to refresh the board.
-- Hold **Shuffle** to go back to the normal order, then pull down to refresh.
-- Pins are mixed one loaded batch at a time. The order applies to every board.
+- Tap **Shuffle** for a new random order. The loaded pins move straight away.
+- Hold **Shuffle** to go back to the normal order.
+- Shuffle mixes the pins loaded so far. The order applies to every board.
 - Tap **Load all** to scroll to the end of a board automatically, then return to the top.
 
 Download `pinterest-shuffle.mpp` from [Releases](https://github.com/Brdao59/pinterest-shuffle/releases/latest).
