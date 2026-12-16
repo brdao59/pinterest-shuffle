@@ -194,6 +194,43 @@ final class Board {
         return told;
     }
 
+    /**
+     * Hands the list view its own adapter again, which makes it throw away every cell and draw the
+     * list from the start. The pins stay loaded, since the adapter is the one that holds them.
+     * The method's name is changed in Pinterest, so it is found by what it takes.
+     */
+    static int reset(View list) {
+        int reset = 0;
+        try {
+            Class<?> recycler = list.getClass();
+            while (recycler != null && !recycler.getName().equals("androidx.recyclerview.widget.RecyclerView")) {
+                recycler = recycler.getSuperclass();
+            }
+            if (recycler == null) return 0;
+            for (Field field : recycler.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
+                field.setAccessible(true);
+                Object adapter = field.get(list);
+                Class<?> base = adapter == null || adapter instanceof View ? null : adapterBase(adapter);
+                if (base == null || field.getType() != base) continue;
+                for (Method method : recycler.getDeclaredMethods()) {
+                    if (Modifier.isStatic(method.getModifiers()) || method.getReturnType() != void.class
+                            || method.getParameterTypes().length != 1 || method.getParameterTypes()[0] != base) {
+                        continue;
+                    }
+                    method.setAccessible(true);
+                    method.invoke(list, adapter);
+                    reset++;
+                }
+                break;
+            }
+        } catch (Throwable t) {
+            lastResult += " resetFailed=" + t;
+        }
+        lastResult += " reset=" + reset;
+        return reset;
+    }
+
     @SuppressWarnings("unchecked")
     private static List<Object> asList(Object holder) {
         return holder instanceof Object[] ? Arrays.asList((Object[]) holder) : (List<Object>) holder;

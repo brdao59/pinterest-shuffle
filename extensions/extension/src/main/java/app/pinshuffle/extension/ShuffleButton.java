@@ -61,6 +61,7 @@ final class ShuffleButton implements Application.ActivityLifecycleCallbacks {
         private TextView button;
         private TextView loadButton;
         private TextView reportButton;
+        private TextView topButton;
         private BoardLoader loader;
         private boolean queued;
         private int ticks;
@@ -113,6 +114,7 @@ final class ShuffleButton implements Application.ActivityLifecycleCallbacks {
                 if (button.getVisibility() != wanted) button.setVisibility(wanted);
                 if (loadButton.getVisibility() != wanted) loadButton.setVisibility(wanted);
                 if (reportButton.getVisibility() != wanted) reportButton.setVisibility(wanted);
+                if (topButton.getVisibility() != wanted) topButton.setVisibility(wanted);
             }
         }
 
@@ -140,7 +142,13 @@ final class ShuffleButton implements Application.ActivityLifecycleCallbacks {
                 return true;
             });
 
-            reportButton = makeButton("Report", 256);
+            topButton = makeButton("Top", 256);
+            topButton.setOnClickListener(view -> {
+                if (loader != null) loader.cancel();
+                toTop(() -> {});
+            });
+
+            reportButton = makeButton("Report", 312);
             reportButton.setOnClickListener(view -> {
                 Report.copy(activity);
                 toast("Report copied. Paste it in your chat with Claude.");
@@ -203,10 +211,24 @@ final class ShuffleButton implements Application.ActivityLifecycleCallbacks {
                 toast("Couldn't find the pins. Please tap Report and send it to Claude.");
                 return;
             }
-            BoardLoader.sweep(activity.getWindow().getDecorView(), () -> {
-                Board.checkKept();
-                toast(done + " " + pins + " pins");
+            toTop(() -> {
+                View root = activity.getWindow().getDecorView();
+                View list = BoardLoader.list(root);
+                Runnable finish = () -> {
+                    Board.checkKept();
+                    toast(done + " " + pins + " pins");
+                };
+                if (list != null && Board.reset(list) > 0) {
+                    list.postDelayed(finish, 500);
+                } else {
+                    BoardLoader.sweep(root, finish);
+                }
             });
+        }
+
+        /** Scrolls up without touching what is loaded. */
+        private void toTop(Runnable then) {
+            BoardLoader.toTop(activity.getWindow().getDecorView(), then);
         }
 
         private void toast(String text) {

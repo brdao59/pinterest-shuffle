@@ -75,7 +75,7 @@ final class BoardLoader implements Runnable {
     }
 
     /** The list of pins: a RecyclerView if there is one, since other views can't be scrolled this way. */
-    private static View list(View root) {
+    static View list(View root) {
         View list = largestScrollable(root, null, true);
         return list != null ? list : largestScrollable(root, null, false);
     }
@@ -85,6 +85,28 @@ final class BoardLoader implements Runnable {
             if (at.getName().equals("androidx.recyclerview.widget.RecyclerView")) return true;
         }
         return false;
+    }
+
+    /** Scrolls to the top a screen at a time. Nothing is reloaded, so the loaded pins stay. */
+    static void toTop(View root, Runnable done) {
+        View list = list(root);
+        if (list == null) {
+            done.run();
+            return;
+        }
+        list.post(new Runnable() {
+            private int steps;
+
+            @Override
+            public void run() {
+                if (list.isAttachedToWindow() && list.canScrollVertically(-1) && steps++ < 1000) {
+                    list.scrollBy(0, -list.getHeight());
+                    list.postDelayed(this, 16);
+                } else {
+                    done.run();
+                }
+            }
+        });
     }
 
     /**

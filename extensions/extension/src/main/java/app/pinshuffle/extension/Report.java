@@ -50,7 +50,7 @@ final class Report {
 
     static void copy(Activity activity) {
         // Most useful first, since the end is what gets cut off if it is too long to paste.
-        StringBuilder out = new StringBuilder("PIN SHUFFLE REPORT 1.5\nLAST SHUFFLE\n");
+        StringBuilder out = new StringBuilder("PIN SHUFFLE REPORT 1.6\nLAST SHUFFLE\n");
         out.append(Board.lastResult).append('\n');
         try {
             Board.describe(activity, out);
