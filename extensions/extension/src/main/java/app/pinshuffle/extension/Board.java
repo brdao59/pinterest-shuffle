@@ -123,14 +123,12 @@ final class Board {
                 }
             }
             int redrawn = 0;
-            int told = 0;
             if (changed > 0) {
-                for (Object adapter : found.adapters) told += notifyAdapter(adapter);
                 for (Observable<?> watched : found.watched) redrawn += redraw(watched);
             }
             lastLists = found.lists;
             lastResult = "lists=" + found.lists.size() + " changed=" + changed + " pins=" + pins.size()
-                    + " adapters=" + found.adapters.size() + " told=" + told + " redrawn=" + redrawn;
+                    + " adapters=" + found.adapters.size() + " redrawn=" + redrawn;
             return changed > 0 ? pins.size() : 0;
         } catch (Throwable t) {
             lastResult = "failed: " + t;
@@ -175,60 +173,6 @@ final class Board {
             }
         }
         return null;
-    }
-
-    /** Calls the adapter's own "my data changed" method: the one in its base that takes nothing. */
-    private static int notifyAdapter(Object adapter) {
-        int told = 0;
-        for (Method method : adapterBase(adapter).getDeclaredMethods()) {
-            if (Modifier.isStatic(method.getModifiers()) || Modifier.isAbstract(method.getModifiers())
-                    || method.getParameterTypes().length != 0 || method.getReturnType() != void.class) continue;
-            try {
-                method.setAccessible(true);
-                method.invoke(adapter);
-                told++;
-            } catch (Throwable ignored) {
-                // Try the others.
-            }
-        }
-        return told;
-    }
-
-    /**
-     * Hands the list view its own adapter again, which makes it throw away every cell and draw the
-     * list from the start. The pins stay loaded, since the adapter is the one that holds them.
-     * The method's name is changed in Pinterest, so it is found by what it takes.
-     */
-    static int reset(View list) {
-        int reset = 0;
-        try {
-            Class<?> recycler = list.getClass();
-            while (recycler != null && !recycler.getName().equals("androidx.recyclerview.widget.RecyclerView")) {
-                recycler = recycler.getSuperclass();
-            }
-            if (recycler == null) return 0;
-            for (Field field : recycler.getDeclaredFields()) {
-                if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
-                field.setAccessible(true);
-                Object adapter = field.get(list);
-                Class<?> base = adapter == null || adapter instanceof View ? null : adapterBase(adapter);
-                if (base == null || field.getType() != base) continue;
-                for (Method method : recycler.getDeclaredMethods()) {
-                    if (Modifier.isStatic(method.getModifiers()) || method.getReturnType() != void.class
-                            || method.getParameterTypes().length != 1 || method.getParameterTypes()[0] != base) {
-                        continue;
-                    }
-                    method.setAccessible(true);
-                    method.invoke(list, adapter);
-                    reset++;
-                }
-                break;
-            }
-        } catch (Throwable t) {
-            lastResult += " resetFailed=" + t;
-        }
-        lastResult += " reset=" + reset;
-        return reset;
     }
 
     @SuppressWarnings("unchecked")

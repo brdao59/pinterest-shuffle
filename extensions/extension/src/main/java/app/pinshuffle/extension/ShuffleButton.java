@@ -211,19 +211,10 @@ final class ShuffleButton implements Application.ActivityLifecycleCallbacks {
                 toast("Couldn't find the pins. Please tap Report and send it to Claude.");
                 return;
             }
-            toTop(() -> {
-                View root = activity.getWindow().getDecorView();
-                View list = BoardLoader.list(root);
-                Runnable finish = () -> {
-                    Board.checkKept();
-                    toast(done + " " + pins + " pins");
-                };
-                if (list != null && Board.reset(list) > 0) {
-                    list.postDelayed(finish, 500);
-                } else {
-                    BoardLoader.sweep(root, finish);
-                }
-            });
+            toTop(() -> BoardLoader.sweep(activity.getWindow().getDecorView(), () -> {
+                Board.checkKept();
+                toast(done + " " + pins + " pins");
+            }));
         }
 
         /** Scrolls up without touching what is loaded. */
