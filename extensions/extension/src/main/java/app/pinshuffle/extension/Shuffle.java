@@ -16,6 +16,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class Shuffle {
@@ -28,7 +29,11 @@ public final class Shuffle {
     private static volatile long seed;
     /** Set by ShuffleButton while a board is on screen, so other screens are left alone. */
     static volatile boolean onBoard;
-    private static volatile boolean report;
+    /** Ids of the pins reordered since the last tap. */
+    private static final Set<String> SHUFFLED = ConcurrentHashMap.newKeySet();
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final Runnable ANNOUNCE = () -> Toast.makeText(context,
+            "Shuffled " + SHUFFLED.size() + " pins so far", Toast.LENGTH_SHORT).show();
 
     private static final Map<Class<?>, Field[]> PIN_FIELDS = new ConcurrentHashMap<>();
     private static final Field[] NOT_A_PIN = new Field[0];
@@ -45,12 +50,12 @@ public final class Shuffle {
     static void newOrder() {
         long next = new SecureRandom().nextLong();
         set(next == 0 ? 1 : next);
-        report = true;
+        SHUFFLED.clear();
     }
 
     static void normalOrder() {
         set(0);
-        report = false;
+        MAIN.removeCallbacks(ANNOUNCE);
     }
 
     private static void set(long value) {
@@ -65,22 +70,25 @@ public final class Shuffle {
      */
     public static List<?> filter(List<?> items) {
         try {
+            Report.saw(items);
             long current = seed;
             if (current == 0 || !onBoard || items == null || items.size() < 2) return items;
             List<Integer> places = new ArrayList<>();
             List<Ranked> pins = new ArrayList<>();
+            List<String> ids = new ArrayList<>();
             for (int i = 0; i < items.size(); i++) {
                 Object item = items.get(i);
                 String id = pinId(item);
                 if (id == null) continue;
                 places.add(i);
+                ids.add(id);
                 pins.add(new Ranked(item, rank(current, id)));
             }
             if (pins.size() < 2) return items;
             Collections.sort(pins, Comparator.comparingLong(pin -> pin.rank));
             List<Object> result = new ArrayList<>(items);
             for (int i = 0; i < places.size(); i++) result.set(places.get(i), pins.get(i).item);
-            announce(pins.size());
+            announce(ids);
             return result;
         } catch (Throwable t) {
             return items;
@@ -105,16 +113,15 @@ public final class Shuffle {
         return hash ^ (hash >>> 31);
     }
 
-    /** Says once after each tap that pins really were reordered, which helps when testing. */
-    private static void announce(int count) {
-        if (!report) return;
-        report = false;
-        new Handler(Looper.getMainLooper()).post(() ->
-                Toast.makeText(context, "Shuffled " + count + " pins", Toast.LENGTH_SHORT).show());
+    /** Waits for the batches to stop arriving, then says how many different pins were reordered. */
+    private static void announce(List<String> ids) {
+        if (!SHUFFLED.addAll(ids)) return;
+        MAIN.removeCallbacks(ANNOUNCE);
+        MAIN.postDelayed(ANNOUNCE, 1200);
     }
 
     /** The pin's id, or null when the item isn't a pin. */
-    private static String pinId(Object item) throws IllegalAccessException {
+    static String pinId(Object item) throws IllegalAccessException {
         if (item == null) return null;
         Field[] fields = PIN_FIELDS.computeIfAbsent(item.getClass(), Shuffle::findPinFields);
         if (fields == NOT_A_PIN) return null;

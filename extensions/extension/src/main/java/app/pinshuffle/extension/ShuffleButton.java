@@ -60,6 +60,7 @@ final class ShuffleButton implements Application.ActivityLifecycleCallbacks {
         private final Activity activity;
         private TextView button;
         private TextView loadButton;
+        private TextView reportButton;
         private BoardLoader loader;
         private boolean queued;
 
@@ -99,6 +100,7 @@ final class ShuffleButton implements Application.ActivityLifecycleCallbacks {
                 int wanted = board ? View.VISIBLE : View.GONE;
                 if (button.getVisibility() != wanted) button.setVisibility(wanted);
                 if (loadButton.getVisibility() != wanted) loadButton.setVisibility(wanted);
+                if (reportButton.getVisibility() != wanted) reportButton.setVisibility(wanted);
             }
         }
 
@@ -124,6 +126,12 @@ final class ShuffleButton implements Application.ActivityLifecycleCallbacks {
                 Shuffle.normalOrder();
                 toast("Normal order. Pull down to refresh the board.");
                 return true;
+            });
+
+            reportButton = makeButton("Report", 256);
+            reportButton.setOnClickListener(view -> {
+                Report.copy(activity);
+                toast("Report copied. Paste it in your chat with Claude.");
             });
 
             loadButton = makeButton("Load all", 200);
