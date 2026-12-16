@@ -1,0 +1,35 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Build the patch file
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./gradlew :patches:buildAndroid --no-daemon
+
+      - name: Publish it as a download
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          file=$(ls patches/build/libs/*.mpp | grep -v -E 'sources|javadoc' | head -n 1)
+          cp "$file" pinterest-shuffle.mpp
+          gh release create "build-${{ github.run_number }}" pinterest-shuffle.mpp \
+            --title "Build ${{ github.run_number }}" --notes "For Pinterest 14.47.0" --target "${{ github.sha }}"

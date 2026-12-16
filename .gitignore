@@ -1,0 +1,6 @@
+.gradle/
+**/build/
+!src/**/build/
+*.apk
+local.properties
+*.key
