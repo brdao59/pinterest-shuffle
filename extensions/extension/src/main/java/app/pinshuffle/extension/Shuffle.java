@@ -74,7 +74,6 @@ public final class Shuffle {
     /** Called by the patched app with each page of items, so new pages arrive already mixed. */
     public static List<?> filter(List<?> items) {
         try {
-            Report.saw(items);
             if (!onBoard || items == null) return items;
             List<String> ids = new ArrayList<>();
             for (Object item : items) {

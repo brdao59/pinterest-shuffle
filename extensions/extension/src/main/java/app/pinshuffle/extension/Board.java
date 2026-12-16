@@ -14,10 +14,10 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -39,8 +39,8 @@ final class Board {
         final List<Observable<?>> watched = new ArrayList<>();
         /** The list views' adapters, which hand out the pins to draw. */
         final List<Object> adapters = new ArrayList<>();
-        /** How pins were reached, with how many times. Only used by the report. */
-        final Map<String, Integer> paths = new LinkedHashMap<>();
+        /** The objects holding the pin lists, and what holds those. */
+        final Map<Object, Boolean> sources = new IdentityHashMap<>();
     }
 
     private static final class Node {
@@ -55,124 +55,138 @@ final class Board {
             this.step = step;
             this.depth = parent == null ? 0 : parent.depth + 1;
         }
-
-        String path() {
-            return parent == null ? value.getClass().getName() : parent.path() + step;
-        }
     }
 
-    /** Where the pins are and who watches them, as class and field names only. */
+    /** How the screen gets its pins, as class, field and method names, sizes and positions only. */
     static void describe(Activity activity, StringBuilder out) {
         Found found = find(activity);
-        out.append("PIN PATHS\n");
-        int shown = 0;
-        for (Map.Entry<String, Integer> path : found.paths.entrySet()) {
-            out.append(path.getValue()).append("x ").append(path.getKey()).append('\n');
-            if (++shown == 30) break;
-        }
-        out.append("WATCHERS\n");
-        Set<String> watchers = new LinkedHashSet<>();
-        for (Observable<?> watched : found.watched) {
+        List<List<String>> lists = new ArrayList<>();
+        out.append("LISTS");
+        for (Object holder : found.lists) {
             try {
-                Field field = Observable.class.getDeclaredField("mObservers");
-                field.setAccessible(true);
-                for (Object observer : (Collection<?>) field.get(watched)) {
-                    StringBuilder line = new StringBuilder(watched.getClass().getName())
-                            .append(" -> ").append(observer.getClass().getName())
-                            .append(belongsToView(observer.getClass()) ? " (view)" : "");
-                    for (Method method : observer.getClass().getDeclaredMethods()) {
-                        if (method.getParameterTypes().length == 0) line.append(' ').append(method.getName());
-                    }
-                    watchers.add(line.toString());
-                }
-            } catch (Throwable t) {
-                watchers.add("failed: " + t);
+                lists.add(ids(asList(holder)));
+                out.append(' ').append(lists.size() - 1).append(':').append(lists.get(lists.size() - 1).size());
+            } catch (Throwable ignored) {
+                // Left out.
             }
         }
-        shown = 0;
-        for (String line : watchers) {
-            out.append(line).append('\n');
-            if (++shown == 20) break;
-        }
+        out.append("\nCELLS top to bottom\n");
+        List<Object[]> cells = new ArrayList<>();
+        cells(activity.getWindow().getDecorView(), lists, cells);
+        Collections.sort(cells, Comparator.comparingInt(cell -> (Integer) cell[0]));
+        for (int i = 0; i < cells.size() && i < 14; i++) out.append(cells.get(i)[1]).append('\n');
+        out.append("CALLS\n");
+        for (Object source : found.sources.keySet()) probe(source, lists, out);
+        out.append("CLASSES\n");
+        for (Object source : found.sources.keySet()) outline(source.getClass(), out);
     }
 
-    /** Adds the pins loaded right now to Shuffle.LOADED. */
-    static void count(Activity activity) {
-        try {
-            for (Object list : find(activity).lists) Shuffle.note(ids(asList(list)));
-        } catch (Throwable ignored) {
-            // The count is only for show.
+    /** Where a pin sits in each list. */
+    private static String where(String id, List<List<String>> lists) {
+        StringBuilder text = new StringBuilder("pin");
+        for (int i = 0; i < lists.size(); i++) {
+            int at = lists.get(i).indexOf(id);
+            if (at >= 0) text.append(' ').append(i).append('#').append(at);
         }
+        return text.toString();
     }
 
-    /** Puts the loaded pins in the current order and redraws. Returns how many pins were involved. */
-    static int reorder(Activity activity) {
-        try {
-            Found found = find(activity);
-            Set<String> pins = new HashSet<>();
-            int changed = 0;
-            for (Object holder : found.lists) {
+    private static void cells(View view, List<List<String>> lists, List<Object[]> cells) {
+        if (view.getVisibility() != View.VISIBLE) return;
+        for (Class<?> at = view.getClass(); at != null && at != View.class && at != ViewGroup.class
+                && !at.getName().startsWith("android."); at = at.getSuperclass()) {
+            for (Field field : at.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
                 try {
-                    List<Object> list = asList(holder);
-                    Shuffle.note(ids(list));
-                    Shuffle.arrange(list);
-                    pins.addAll(ids(list));
-                    changed++;
-                } catch (UnsupportedOperationException readOnly) {
-                    // A read-only copy; the list behind it is found separately.
+                    field.setAccessible(true);
+                    String id = Shuffle.pinId(field.get(view));
+                    if (id == null) continue;
+                    int[] place = new int[2];
+                    view.getLocationOnScreen(place);
+                    cells.add(new Object[] {place[1], "y=" + place[1] + " x=" + place[0] + " "
+                            + view.getClass().getName() + "#" + field.getName() + " " + where(id, lists)});
+                } catch (Throwable ignored) {
+                    // Not readable.
                 }
             }
-            int redrawn = 0;
-            if (changed > 0) {
-                for (Observable<?> watched : found.watched) redrawn += redraw(watched);
-            }
-            lastLists = found.lists;
-            lastResult = "lists=" + found.lists.size() + " changed=" + changed + " pins=" + pins.size()
-                    + " adapters=" + found.adapters.size() + " redrawn=" + redrawn;
-            return changed > 0 ? pins.size() : 0;
-        } catch (Throwable t) {
-            lastResult = "failed: " + t;
-            return 0;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) cells(group.getChildAt(i), lists, cells);
         }
     }
 
-    private static List<Object> lastLists = new ArrayList<>();
-
-    /** Notes for the report whether Pinterest left the new order in place. */
-    static void checkKept() {
-        int kept = 0;
-        for (Object holder : lastLists) {
-            try {
-                List<Object> list = asList(holder);
-                List<Object> expected = new ArrayList<>(list);
-                Shuffle.arrange(expected);
-                boolean same = true;
-                for (int i = 0; i < list.size(); i++) same &= list.get(i) == expected.get(i);
-                if (same) kept++;
-            } catch (Throwable ignored) {
-                // Counts as not kept.
-            }
-        }
-        lastResult += " kept=" + kept + "/" + lastLists.size();
+    private static boolean ours(Class<?> type) {
+        return type != null && type != Object.class && !type.getName().startsWith("java.")
+                && !type.getName().startsWith("android.");
     }
 
-    /** The class at the bottom of an adapter's family is the one holding its list of watchers. */
-    private static Class<?> adapterBase(Object value) {
-        Class<?> base = value.getClass();
-        while (base.getSuperclass() != null && base.getSuperclass() != Object.class) base = base.getSuperclass();
-        if (base == value.getClass() || base.getName().startsWith("java.") || base.getName().startsWith("android.")) {
-            return null;
-        }
-        for (Field field : base.getDeclaredFields()) {
-            if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
-            try {
-                field.setAccessible(true);
-                if (field.get(value) instanceof Observable) return base;
-            } catch (Throwable ignored) {
-                // Not readable.
+    /** Tries the getters, to learn which one hands out the pin at a position. */
+    private static void probe(Object source, List<List<String>> lists, StringBuilder out) {
+        if (source instanceof View) return;
+        int lines = 0;
+        for (Class<?> at = source.getClass(); ours(at); at = at.getSuperclass()) {
+            for (Method method : at.getDeclaredMethods()) {
+                if (Modifier.isStatic(method.getModifiers()) || method.isBridge() || lines > 45) continue;
+                Class<?>[] takes = method.getParameterTypes();
+                Class<?> gives = method.getReturnType();
+                String name = at.getName() + "." + method.getName();
+                try {
+                    method.setAccessible(true);
+                    if (takes.length == 0 && gives == int.class) {
+                        out.append(name).append("()=").append(method.invoke(source)).append('\n');
+                    } else if (takes.length == 0 && List.class.isAssignableFrom(gives)) {
+                        List<?> list = (List<?>) method.invoke(source);
+                        if (list == null) continue;
+                        out.append(name).append("() list ").append(list.size());
+                        String id = list.isEmpty() ? null : Shuffle.pinId(list.get(0));
+                        if (id != null) out.append(" first ").append(where(id, lists));
+                        out.append('\n');
+                    } else if (takes.length == 1 && takes[0] == int.class && !gives.isPrimitive()) {
+                        out.append(name).append("(n):").append(gives.getName());
+                        for (int n = 0; n < 3; n++) {
+                            Object got = method.invoke(source, n);
+                            String id = Shuffle.pinId(got);
+                            out.append(" | ").append(id != null ? where(id, lists)
+                                    : got == null ? "null" : got.getClass().getName());
+                        }
+                        out.append('\n');
+                    } else {
+                        continue;
+                    }
+                    lines++;
+                } catch (Throwable t) {
+                    out.append(name).append(" threw\n");
+                    lines++;
+                }
             }
         }
-        return null;
+    }
+
+    /** The names and shapes of a class's fields and methods. */
+    private static void outline(Class<?> type, StringBuilder out) {
+        for (Class<?> at = type; ours(at); at = at.getSuperclass()) {
+            out.append("class ").append(at.getName()).append(':');
+            for (Field field : at.getDeclaredFields()) {
+                if (!Modifier.isStatic(field.getModifiers())) {
+                    out.append(' ').append(field.getName()).append(' ').append(shortName(field.getType())).append(';');
+                }
+            }
+            out.append(" |");
+            int shown = 0;
+            for (Method method : at.getDeclaredMethods()) {
+                if (Modifier.isStatic(method.getModifiers()) || method.isBridge() || shown++ > 50) continue;
+                out.append(' ').append(method.getName()).append('(');
+                for (Class<?> takes : method.getParameterTypes()) out.append(shortName(takes)).append(',');
+                out.append(')').append(shortName(method.getReturnType()));
+            }
+            out.append('\n');
+        }
+    }
+
+    private static String shortName(Class<?> type) {
+        String name = type.getName();
+        return name.substring(name.lastIndexOf('.') + 1);
     }
 
     @SuppressWarnings("unchecked")
@@ -248,7 +262,6 @@ final class Board {
                 if (value instanceof Observable) found.watched.add((Observable<?>) value);
                 if (adapterBase(value) != null) found.adapters.add(value);
                 if (Shuffle.pinId(value) != null) {
-                    found.paths.merge(node.path(), 1, Integer::sum);
                     continue;
                 }
                 Collection<?> children = null;
@@ -262,9 +275,13 @@ final class Board {
                         else add(queue, child, node, "[]");
                     }
                     if (pins > 0) {
-                        found.paths.merge(node.path() + " = " + value.getClass().getName() + " size "
-                                + children.size() + " pins " + pins, 1, Integer::sum);
-                        if (value instanceof List || value instanceof Object[]) found.lists.add(value);
+                        if (value instanceof List || value instanceof Object[]) {
+                            found.lists.add(value);
+                            if (node.parent != null) {
+                                found.sources.put(node.parent.value, true);
+                                if (node.parent.parent != null) found.sources.put(node.parent.parent.value, true);
+                            }
+                        }
                     }
                     // Observable keeps its observers in a list; those are handled by redraw().
                     continue;
