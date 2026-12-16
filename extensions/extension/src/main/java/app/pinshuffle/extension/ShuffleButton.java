@@ -59,6 +59,8 @@ final class ShuffleButton implements Application.ActivityLifecycleCallbacks {
     private static final class Watcher implements ViewTreeObserver.OnGlobalLayoutListener, Runnable {
         private final Activity activity;
         private TextView button;
+        private TextView loadButton;
+        private BoardLoader loader;
         private boolean queued;
 
         Watcher(Activity activity) {
@@ -75,6 +77,7 @@ final class ShuffleButton implements Application.ActivityLifecycleCallbacks {
         void stop() {
             View root = activity.getWindow().getDecorView();
             root.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+            if (loader != null) loader.cancel();
         }
 
         /** Layouts happen constantly while scrolling, so the screen is checked a few times a second at most. */
@@ -90,10 +93,12 @@ final class ShuffleButton implements Application.ActivityLifecycleCallbacks {
             queued = false;
             boolean board = hasBoardView(activity.getWindow().getDecorView());
             Shuffle.onBoard = board;
-            if (board && button == null) addButton();
+            if (board && button == null) addButtons();
+            if (!board && loader != null) loader.cancel();
             if (button != null) {
                 int wanted = board ? View.VISIBLE : View.GONE;
                 if (button.getVisibility() != wanted) button.setVisibility(wanted);
+                if (loadButton.getVisibility() != wanted) loadButton.setVisibility(wanted);
             }
         }
 
@@ -109,19 +114,8 @@ final class ShuffleButton implements Application.ActivityLifecycleCallbacks {
             return false;
         }
 
-        private void addButton() {
-            float dp = activity.getResources().getDisplayMetrics().density;
-            GradientDrawable background = new GradientDrawable();
-            background.setColor(Color.rgb(230, 0, 35));
-            background.setCornerRadius(24 * dp);
-
-            button = new TextView(activity);
-            button.setText("Shuffle");
-            button.setTextColor(Color.WHITE);
-            button.setTextSize(15);
-            button.setPadding((int) (20 * dp), (int) (12 * dp), (int) (20 * dp), (int) (12 * dp));
-            button.setBackground(background);
-            button.setElevation(8 * dp);
+        private void addButtons() {
+            button = makeButton("Shuffle", 144);
             button.setOnClickListener(view -> {
                 Shuffle.newOrder();
                 toast("New order. Pull down to refresh the board.");
@@ -132,11 +126,47 @@ final class ShuffleButton implements Application.ActivityLifecycleCallbacks {
                 return true;
             });
 
+            loadButton = makeButton("Load all", 200);
+            loadButton.setOnClickListener(view -> {
+                if (loader != null) {
+                    loader.cancel();
+                    return;
+                }
+                loader = BoardLoader.start(activity.getWindow().getDecorView(), message -> {
+                    loader = null;
+                    loadButton.setText("Load all");
+                    loadButton.setKeepScreenOn(false);
+                    toast(message);
+                });
+                if (loader == null) {
+                    toast("Nothing to scroll here.");
+                } else {
+                    loadButton.setText("Stop");
+                    loadButton.setKeepScreenOn(true);
+                }
+            });
+        }
+
+        private TextView makeButton(String label, int bottomDp) {
+            float dp = activity.getResources().getDisplayMetrics().density;
+            GradientDrawable background = new GradientDrawable();
+            background.setColor(Color.rgb(230, 0, 35));
+            background.setCornerRadius(24 * dp);
+
+            TextView view = new TextView(activity);
+            view.setText(label);
+            view.setTextColor(Color.WHITE);
+            view.setTextSize(15);
+            view.setPadding((int) (20 * dp), (int) (12 * dp), (int) (20 * dp), (int) (12 * dp));
+            view.setBackground(background);
+            view.setElevation(8 * dp);
+
             FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                     Gravity.BOTTOM | Gravity.END);
-            place.setMargins(0, 0, (int) (16 * dp), (int) (144 * dp));
-            activity.addContentView(button, place);
+            place.setMargins(0, 0, (int) (16 * dp), (int) (bottomDp * dp));
+            activity.addContentView(view, place);
+            return view;
         }
 
         private void toast(String text) {
