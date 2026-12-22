@@ -189,6 +189,87 @@ final class Board {
         return name.substring(name.lastIndexOf('.') + 1);
     }
 
+    /** Adds the pins loaded right now to Shuffle.LOADED. */
+    static void count(Activity activity) {
+        try {
+            for (Object list : find(activity).lists) Shuffle.note(ids(asList(list)));
+        } catch (Throwable ignored) {
+            // The count is only for show.
+        }
+    }
+
+    /** Puts the loaded pins in the current order and redraws. Returns how many pins were involved. */
+    static int reorder(Activity activity) {
+        try {
+            Found found = find(activity);
+            Set<String> pins = new HashSet<>();
+            int changed = 0;
+            for (Object holder : found.lists) {
+                try {
+                    List<Object> list = asList(holder);
+                    Shuffle.note(ids(list));
+                    Shuffle.arrange(list);
+                    pins.addAll(ids(list));
+                    changed++;
+                } catch (UnsupportedOperationException readOnly) {
+                    // A read-only copy; the list behind it is found separately.
+                }
+            }
+            int redrawn = 0;
+            if (changed > 0) {
+                for (Observable<?> watched : found.watched) redrawn += redraw(watched);
+            }
+            lastLists = found.lists;
+            lastResult = "lists=" + found.lists.size() + " changed=" + changed + " pins=" + pins.size()
+                    + " adapters=" + found.adapters.size() + " redrawn=" + redrawn;
+            return changed > 0 ? pins.size() : 0;
+        } catch (Throwable t) {
+            lastResult = "failed: " + t;
+            return 0;
+        }
+    }
+
+    private static List<Object> lastLists = new ArrayList<>();
+
+    /** Notes for the report whether Pinterest left the new order in place. */
+    static void checkKept() {
+        int kept = 0;
+        for (Object holder : lastLists) {
+            try {
+                List<Object> list = asList(holder);
+                List<Object> expected = new ArrayList<>(list);
+                Shuffle.arrange(expected);
+                boolean same = true;
+                for (int i = 0; i < list.size(); i++) same &= list.get(i) == expected.get(i);
+                if (same) kept++;
+            } catch (Throwable ignored) {
+                // Counts as not kept.
+            }
+        }
+        lastResult += " kept=" + kept + "/" + lastLists.size();
+    }
+
+    /** The class at the bottom of an adapter's family is the one holding its list of watchers. */
+    private static Class<?> adapterBase(Object value) {
+        Class<?> base = value.getClass();
+        while (base.getSuperclass() != null && base.getSuperclass() != Object.class) base = base.getSuperclass();
+        if (base == value.getClass() || base.getName().startsWith("java.") || base.getName().startsWith("android.")) {
+            return null;
+        }
+        for (Field field : base.getDeclaredFields()) {
+            if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
+            try {
+                field.setAccessible(true);
+                if (field.get(value) instanceof Observable) return base;
+            } catch (Throwable ignored) {
+                // Not readable.
+            }
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+
     @SuppressWarnings("unchecked")
     private static List<Object> asList(Object holder) {
         return holder instanceof Object[] ? Arrays.asList((Object[]) holder) : (List<Object>) holder;
