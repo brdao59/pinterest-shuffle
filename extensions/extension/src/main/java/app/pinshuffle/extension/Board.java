@@ -269,8 +269,6 @@ final class Board {
     }
 
     @SuppressWarnings("unchecked")
-
-    @SuppressWarnings("unchecked")
     private static List<Object> asList(Object holder) {
         return holder instanceof Object[] ? Arrays.asList((Object[]) holder) : (List<Object>) holder;
     }
