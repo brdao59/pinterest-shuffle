@@ -96,12 +96,17 @@ public final class Shuffle {
      * back to Pinterest's order.
      */
     static void arrange(List<Object> items) throws IllegalAccessException {
+        arrange(items, false);
+    }
+
+    /** With unwrap set, an item that holds a pin counts as that pin, for lists of cells rather than pins. */
+    static void arrange(List<Object> items, boolean unwrap) throws IllegalAccessException {
         long current = seed;
         List<Integer> places = new ArrayList<>();
         List<Ranked> pins = new ArrayList<>();
         for (int i = 0; i < items.size(); i++) {
             Object item = items.get(i);
-            String id = pinId(item);
+            String id = unwrap ? idOf(item) : pinId(item);
             if (id == null) continue;
             places.add(i);
             long rank = current != 0 ? rank(current, id) : ORIGINAL.getOrDefault(id, Integer.MAX_VALUE);
@@ -128,6 +133,37 @@ public final class Shuffle {
         hash = (hash ^ (hash >>> 30)) * 0xbf58476d1ce4e5b9L;
         hash = (hash ^ (hash >>> 27)) * 0x94d049bb133111ebL;
         return hash ^ (hash >>> 31);
+    }
+
+    private static final Map<Class<?>, Field[]> WRAPPER_FIELDS = new ConcurrentHashMap<>();
+
+    /** The id of the pin, or of the pin an item directly holds; null for anything else. */
+    static String idOf(Object item) throws IllegalAccessException {
+        if (item == null) return null;
+        String id = pinId(item);
+        if (id != null) return id;
+        for (Field field : WRAPPER_FIELDS.computeIfAbsent(item.getClass(), Shuffle::wrapperFields)) {
+            id = pinId(field.get(item));
+            if (id != null) return id;
+        }
+        return null;
+    }
+
+    private static Field[] wrapperFields(Class<?> type) {
+        List<Field> fields = new ArrayList<>();
+        for (Class<?> at = type; at != null && at != Object.class; at = at.getSuperclass()) {
+            String name = at.getName();
+            if (name.startsWith("java.") || name.startsWith("android.") || name.startsWith("kotlin.")) break;
+            for (Field field : at.getDeclaredFields()) {
+                Class<?> kind = field.getType();
+                if (Modifier.isStatic(field.getModifiers()) || kind.isPrimitive() || kind == String.class
+                        || Number.class.isAssignableFrom(kind) || android.view.View.class.isAssignableFrom(kind)
+                        || kind.isArray() || fields.size() >= 12) continue;
+                field.setAccessible(true);
+                fields.add(field);
+            }
+        }
+        return fields.toArray(new Field[0]);
     }
 
     /** The pin's id, or null when the item isn't a pin. */

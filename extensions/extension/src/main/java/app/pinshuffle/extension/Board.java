@@ -48,12 +48,179 @@ final class Board {
         final Node parent;
         final String step;
         final int depth;
+        Field via;
 
         Node(Object value, Node parent, String step) {
             this.value = value;
             this.parent = parent;
             this.step = step;
             this.depth = parent == null ? 0 : parent.depth + 1;
+        }
+
+        String path() {
+            return parent == null ? shortName(value.getClass()) : parent.path() + step;
+        }
+    }
+
+    /** A list the list view's adapter draws from. */
+    private static final class Hit {
+        final Object list;
+        final Node node;
+
+        Hit(Object list, Node node) {
+            this.list = list;
+            this.node = node;
+        }
+    }
+
+    private static final int ADAPTER_OBJECTS = 80000;
+    private static final int ADAPTER_DEPTH = 7;
+
+    private static void recyclers(View view, List<View> out) {
+        if (view.getVisibility() != View.VISIBLE) return;
+        if (BoardLoader.isRecycler(view)) out.add(view);
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) recyclers(group.getChildAt(i), out);
+        }
+    }
+
+    /**
+     * Looks through each list view's adapter for the lists it draws from. These can hold cells that
+     * wrap pins rather than the pins themselves, which is why the pin lists found from the screen
+     * alone were not the ones being drawn. Notes, when asked for, say what was found.
+     */
+    @SuppressWarnings("unchecked")
+    private static List<Hit> searchAdapters(Activity activity, List<String> notes) {
+        List<Hit> hits = new ArrayList<>();
+        List<View> views = new ArrayList<>();
+        recyclers(activity.getWindow().getDecorView(), views);
+        Map<Object, Boolean> seen = new IdentityHashMap<>();
+        ArrayDeque<Node> queue = new ArrayDeque<>();
+        for (View view : views) {
+            for (Class<?> at = view.getClass(); at != null && at != View.class && at != ViewGroup.class
+                    && at != Object.class; at = at.getSuperclass()) {
+                for (Field field : at.getDeclaredFields()) {
+                    if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
+                    try {
+                        field.setAccessible(true);
+                        Object value = field.get(view);
+                        if (value == null || value instanceof View || adapterBase(value) == null) continue;
+                        Node root = new Node(value, null, "");
+                        queue.add(root);
+                        if (notes != null) notes.add("adapter " + value.getClass().getName() + " in "
+                                + view.getClass().getName() + "#" + field.getName());
+                    } catch (Throwable ignored) {
+                        // Not readable.
+                    }
+                }
+            }
+        }
+        int visited = 0;
+        while (!queue.isEmpty() && visited < ADAPTER_OBJECTS) {
+            Node node = queue.remove();
+            Object value = node.value;
+            if (seen.put(value, true) != null) continue;
+            visited++;
+            try {
+                if (Shuffle.pinId(value) != null) continue;
+                List<Object> items = value instanceof List ? (List<Object>) value
+                        : value instanceof Object[] ? Arrays.asList((Object[]) value) : null;
+                if (items != null) {
+                    int sample = 0;
+                    int pins = 0;
+                    for (Object item : items) {
+                        if (item == null) continue;
+                        sample++;
+                        if (Shuffle.idOf(item) != null) pins++;
+                    }
+                    if (pins >= 2 && pins * 2 >= sample) {
+                        hits.add(new Hit(value, node));
+                        if (notes != null) notes.add("list " + items.size() + " pins " + pins + " "
+                                + value.getClass().getName() + " at " + node.path());
+                        continue;
+                    }
+                    if (notes != null && items.size() >= 30) {
+                        Object first = null;
+                        for (Object item : items) if (item != null) { first = item; break; }
+                        notes.add("other " + items.size() + " " + value.getClass().getName() + " at " + node.path()
+                                + (first == null ? "" : " of " + describeItem(first)));
+                    }
+                    int added = 0;
+                    for (Object item : items) {
+                        addTo(queue, item, node, "[]", null, ADAPTER_DEPTH);
+                        if (++added >= 200) break;
+                    }
+                    continue;
+                }
+                if (value instanceof Collection || value instanceof Map) {
+                    Collection<?> children = value instanceof Map ? ((Map<?, ?>) value).values() : (Collection<?>) value;
+                    int added = 0;
+                    for (Object child : children) {
+                        addTo(queue, child, node, "{}", null, ADAPTER_DEPTH);
+                        if (++added >= 200) break;
+                    }
+                    continue;
+                }
+                for (Class<?> at = value.getClass(); ours(at) && at != View.class; at = at.getSuperclass()) {
+                    for (Field field : at.getDeclaredFields()) {
+                        if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
+                        field.setAccessible(true);
+                        addTo(queue, field.get(value), node, ">" + shortName(at) + "#" + field.getName(), field,
+                                ADAPTER_DEPTH);
+                    }
+                }
+            } catch (Throwable ignored) {
+                // Some objects can't be opened; the rest still can.
+            }
+        }
+        return hits;
+    }
+
+    private static String describeItem(Object item) {
+        StringBuilder text = new StringBuilder(item.getClass().getName()).append('{');
+        int shown = 0;
+        for (Class<?> at = item.getClass(); ours(at) && shown < 8; at = at.getSuperclass()) {
+            for (Field field : at.getDeclaredFields()) {
+                if (!Modifier.isStatic(field.getModifiers()) && shown++ < 8) {
+                    text.append(field.getName()).append(':').append(shortName(field.getType())).append(' ');
+                }
+            }
+        }
+        return text.append('}').toString();
+    }
+
+    private static void addTo(ArrayDeque<Node> queue, Object value, Node parent, String step, Field via, int limit) {
+        if (value == null || parent.depth >= limit || value instanceof View || value instanceof Context
+                || value instanceof String || value instanceof Number || value instanceof Class
+                || value instanceof Thread || value instanceof ClassLoader || value instanceof Enum) return;
+        Node node = new Node(value, parent, step);
+        node.via = via;
+        queue.add(node);
+    }
+
+    /** Puts a list's pins in the current order, even when the list can't be changed in place. */
+    @SuppressWarnings("unchecked")
+    private static boolean arrangeHit(Hit hit) throws IllegalAccessException {
+        if (hit.list instanceof Object[]) {
+            Shuffle.arrange(Arrays.asList((Object[]) hit.list), true);
+            return true;
+        }
+        List<Object> list = (List<Object>) hit.list;
+        try {
+            Shuffle.arrange(list, true);
+            return true;
+        } catch (UnsupportedOperationException readOnly) {
+            Node node = hit.node;
+            if (node.via == null || node.parent == null || node.parent.value instanceof Collection
+                    || !node.via.getType().isAssignableFrom(ArrayList.class)) {
+                return false;
+            }
+            // Swap in an editable copy, in the field that held the read-only list.
+            List<Object> copy = new ArrayList<>(list);
+            Shuffle.arrange(copy, true);
+            node.via.set(node.parent.value, copy);
+            return true;
         }
     }
 
@@ -75,6 +242,14 @@ final class Board {
         cells(activity.getWindow().getDecorView(), lists, cells);
         Collections.sort(cells, Comparator.comparingInt(cell -> (Integer) cell[0]));
         for (int i = 0; i < cells.size() && i < 14; i++) out.append(cells.get(i)[1]).append('\n');
+        out.append("ADAPTER\n");
+        List<String> notes = new ArrayList<>();
+        searchAdapters(activity, notes);
+        int shownNotes = 0;
+        for (String note : notes) {
+            out.append(note).append('\n');
+            if (++shownNotes == 30) break;
+        }
         out.append("CALLS\n");
         for (Object source : found.sources.keySet()) probe(source, lists, out);
         out.append("CLASSES\n");
@@ -215,12 +390,29 @@ final class Board {
                     // A read-only copy; the list behind it is found separately.
                 }
             }
+            List<Hit> hits = searchAdapters(activity, null);
+            int fromAdapter = 0;
+            for (Hit hit : hits) {
+                try {
+                    if (arrangeHit(hit)) {
+                        fromAdapter++;
+                        for (Object item : asList(hit.list)) {
+                            String id = Shuffle.idOf(item);
+                            if (id != null) pins.add(id);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                    // Leave that list as it was.
+                }
+            }
+            changed += fromAdapter;
             int redrawn = 0;
             if (changed > 0) {
                 for (Observable<?> watched : found.watched) redrawn += redraw(watched);
             }
             lastLists = found.lists;
-            lastResult = "lists=" + found.lists.size() + " changed=" + changed + " pins=" + pins.size()
+            lastResult = "lists=" + found.lists.size() + " adapterLists=" + hits.size() + "/" + fromAdapter
+                    + " changed=" + changed + " pins=" + pins.size()
                     + " adapters=" + found.adapters.size() + " redrawn=" + redrawn;
             return changed > 0 ? pins.size() : 0;
         } catch (Throwable t) {

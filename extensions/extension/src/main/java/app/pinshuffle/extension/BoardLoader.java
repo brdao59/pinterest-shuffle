@@ -80,7 +80,7 @@ final class BoardLoader implements Runnable {
         return list != null ? list : largestScrollable(root, null, false);
     }
 
-    private static boolean isRecycler(View view) {
+    static boolean isRecycler(View view) {
         for (Class<?> at = view.getClass(); at != null; at = at.getSuperclass()) {
             if (at.getName().equals("androidx.recyclerview.widget.RecyclerView")) return true;
         }

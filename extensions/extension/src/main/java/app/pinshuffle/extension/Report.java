@@ -14,7 +14,7 @@ final class Report {
     private Report() {}
 
     static void copy(Activity activity) {
-        StringBuilder out = new StringBuilder("PIN SHUFFLE REPORT 1.8\nLAST SHUFFLE\n");
+        StringBuilder out = new StringBuilder("PIN SHUFFLE REPORT 1.9\nLAST SHUFFLE\n");
         out.append(Board.lastResult).append('\n');
         try {
             Board.describe(activity, out);
